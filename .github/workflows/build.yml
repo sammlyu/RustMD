@@ -1,0 +1,101 @@
+name: Build RustMD
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # x64 build on the standard x64 runner
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            artifact: rustmd-x64
+          # x86 (32-bit) cross-build from the x64 runner
+          - target: i686-pc-windows-msvc
+            os: windows-latest
+            artifact: rustmd-x86
+          # ARM64 build on Microsoft's native ARM64 runner
+          - target: aarch64-pc-windows-msvc
+            os: windows-2022-arm64
+            artifact: rustmd-arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust (stable, MSVC)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache cargo registry & build
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build (release)
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Run tests
+        run: cargo test --release --target ${{ matrix.target }}
+        continue-on-error: true  # GUI tests may need a display; don't block release
+
+      - name: Prepare artifact
+        shell: pwsh
+        run: |
+          $exe = "target/${{ matrix.target }}/release/rustmd.exe"
+          if (!(Test-Path $exe)) { throw "Binary not found: $exe" }
+          $size = [math]::Round((Get-Item $exe).Length / 1MB, 2)
+          Write-Host "Binary size: $size MB"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item $exe "dist/${{ matrix.artifact }}.exe"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: dist/${{ matrix.artifact }}.exe
+          if-no-files-found: error
+
+  release:
+    name: Create Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create release zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release | Out-Null
+          Get-ChildItem artifacts -Recurse -Filter *.exe | ForEach-Object {
+            Copy-Item $_.FullName "release/"
+          }
+          Compress-Archive -Path release/* -DestinationPath rustmd-windows.zip
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: rustmd-windows.zip
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

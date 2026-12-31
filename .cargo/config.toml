@@ -1,0 +1,15 @@
+# RustMD build configuration
+# Target the three Windows architectures required by the spec.
+
+[build]
+# Default: host (x86_64-pc-windows-msvc on this machine).
+# For other architectures use:
+#   rustup target add i686-pc-windows-msvc aarch64-pc-windows-msvc
+#   cargo build --release --target i686-pc-windows-msvc
+#   cargo build --release --target aarch64-pc-windows-msvc
+
+# Cross-compilation notes:
+# - x86 (i686):      rustup target add i686-pc-windows-msvc
+# - x64 (amd64):     default on x64 Windows hosts
+# - ARM64:           rustup target add aarch64-pc-windows-msvc
+# All three link against the same MSVC toolchain (VS Build Tools "VCTools").
